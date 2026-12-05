@@ -1,0 +1,110 @@
+name: Build WED/PPE APK
+run-name: WED/PPE V3.0 APK (PonWrt AN7581)
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/build-apk.yml'
+      - 'Makefile'
+      - 'htdocs/**'
+      - 'root/**'
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout plugin
+        uses: actions/checkout@v6
+        with:
+          path: wedppe
+          persist-credentials: false
+      - name: Checkout PonWrt v2.1 baseline
+        uses: actions/checkout@v6
+        with:
+          repository: pbs05/ponwrt
+          ref: ab2f73dc4ff240b146fde3c841212f2de0db6426
+          path: ponwrt
+          persist-credentials: false
+      - name: Install build dependencies
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            asciidoc autoconf automake autopoint binutils bison build-essential \
+            bzip2 ccache clang cmake cpio curl device-tree-compiler flex gawk \
+            gettext git g++-multilib gcc-multilib gperf help2man intltool \
+            libelf-dev libglib2.0-dev libgmp3-dev libltdl-dev libmpc-dev \
+            libmpfr-dev libncurses-dev libpython3-dev libreadline-dev libssl-dev \
+            libtool libyaml-dev lld llvm ninja-build p7zip-full patch pkgconf \
+            python3 python3-docutils python3-pip python3-ply python3-pyelftools \
+            qemu-utils re2c rsync scons squashfs-tools subversion swig texinfo \
+            uglifyjs unzip wget xmlto xxd zlib1g-dev zstd
+          df -h .
+      - name: Replace bundled plugin and configure package-only build
+        working-directory: ponwrt
+        run: |
+          test "$(git rev-parse HEAD)" = ab2f73dc4ff240b146fde3c841212f2de0db6426
+          rm -rf package/luci-app-wedppe
+          mkdir -p package/luci-app-wedppe
+          cp -a ../wedppe/Makefile ../wedppe/htdocs ../wedppe/root package/luci-app-wedppe/
+          chmod 755 package/luci-app-wedppe/root/usr/libexec/rpcd/wedppe \
+            package/luci-app-wedppe/root/usr/libexec/wedppe-router \
+            package/luci-app-wedppe/root/etc/init.d/wedppe-wan
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+          cat > .config <<'EOF'
+          CONFIG_TARGET_airoha=y
+          CONFIG_TARGET_airoha_an7581=y
+          CONFIG_TARGET_airoha_an7581_DEVICE_fiberhome_hg5585f-ct=y
+          CONFIG_USE_APK=y
+          CONFIG_SIGN_EACH_PACKAGE=y
+          CONFIG_PACKAGE_luci-app-wedppe=m
+          EOF
+          make defconfig
+          grep -qx 'CONFIG_USE_APK=y' .config
+          grep -Eq '^CONFIG_PACKAGE_luci-app-wedppe=(y|m)$' .config
+          grep -qx 'CONFIG_SIGN_EACH_PACKAGE=y' .config
+          mkdir -p ../artifact
+          {
+            echo "ponwrt=$(git rev-parse HEAD)"
+            echo "wedppe=$(git -C ../wedppe rev-parse HEAD)"
+            for d in feeds/*; do
+              if [ -e "$d/.git" ]; then
+                echo "$(basename "$d")=$(git -C "$d" rev-parse HEAD)"
+              fi
+            done
+          } > ../artifact/build-info.txt
+      - name: Build host tools and toolchain
+        working-directory: ponwrt
+        run: |
+          make -j2 tools/install V=s
+          make -j2 toolchain/install V=s
+      - name: Compile only luci-app-wedppe
+        working-directory: ponwrt
+        run: |
+          make -j2 package/luci-app-wedppe/compile V=s
+      - name: Collect APK and checksum
+        working-directory: ponwrt
+        run: |
+          mapfile -t apks < <(find bin -type f -name 'luci-app-wedppe-*.apk')
+          test "${#apks[@]}" -eq 1
+          cp "${apks[0]}" ../artifact/
+          cp public-key.pem ../artifact/
+          cd ../artifact
+          sha256sum *.apk > SHA256SUMS
+          ls -lh
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: luci-app-wedppe-v3.0-apk-an7581
+          path: artifact/
+          if-no-files-found: error
+          retention-days: 30

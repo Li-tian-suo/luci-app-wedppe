@@ -9,6 +9,8 @@ LUCI_TITLE:=WED / PPE hardware offload monitor
 LUCI_DESCRIPTION:=Real-time view of WED TX rings, PPE flow bindings, offload registers and per-port counters.
 LUCI_DEPENDS:=+luci-base
 LUCI_PKGARCH:=all
+PKG_VERSION:=3.0.0
+PKG_RELEASE:=1
 
 PKG_LICENSE:=Apache-2.0
 PKG_MAINTAINER:=PonWrt
